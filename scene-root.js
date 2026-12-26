@@ -8,7 +8,14 @@ import {Vec3} from "./math/vec3.js";
 import {PointLight} from "./lights/point-light.js";
 import {SpotLight} from "./lights/spot-light.js";
 import {AmbientLight} from "./lights/ambient-light.js";
-import {cartesianToSpherical, clamp, clampTheta, degreesToRadians, sphericalToCartesian} from "./math/utils.js";
+import {
+    cartesianToSpherical,
+    clamp,
+    clampTheta,
+    degreesToRadians,
+    radiansToDegrees,
+    sphericalToCartesian
+} from "./math/utils.js";
 import {Box} from "./meshes/box.js";
 import {Walls} from "./composite-meshes/walls.js";
 import {Sphere} from "./meshes/sphere.js";
@@ -322,26 +329,75 @@ export class SceneRoot extends SceneNode {
             // we'll give the neck joint a yaw range of [-30, 30] degrees in which it can yaw, and then beyond that, a lower joint will take over
             // we need to measure neck joint yaw
 
-            const pitchNode = this.#cameraPitchNode;
+            // for pitch I want to respect preferred joint limits
+            // this will have the effect of bringing the arms up or down after looking up or down a certain amount, rather that what currently happens which is that the arms never move when pitching the camera
+            // we'll switch to moving the hip joint
 
-            const {
-                theta: pitchTheta,
-                phi: pitchPhi
-            } = cartesianToSpherical(pitchNode.getLocalRotationMatrix().getRotationZ());
+            // const currentNeckPitch = this.#neckJoint.getLocalEulerAngles().x;
+            const currentNeckPitch = cartesianToSpherical(this.#neckJoint.getLocalRotationMatrix().getRotationZ()).theta - Math.PI / 2;
 
-            // clamp theta to the joint's pitch min and max
-            const newTheta = clamp(degreesToRadians(pitchNode.pitchMin + 90), pitchTheta + deltaY_angle, degreesToRadians(pitchNode.pitchMax + 90));
+            const preferredNeckPitchMax = degreesToRadians(this.#neckJoint.preferredPitchMax);
+            const preferredNeckPitchMin = degreesToRadians(this.#neckJoint.preferredPitchMin);
 
-            const newPitchZ = sphericalToCartesian({
-                radius: 1,
-                theta: clampTheta(newTheta),
-                phi: pitchPhi
-            });
+            if ((currentNeckPitch < preferredNeckPitchMax && currentNeckPitch > preferredNeckPitchMin) ||
+                (currentNeckPitch >= preferredNeckPitchMax && deltaY_angle <= 0) ||
+                (currentNeckPitch <= preferredNeckPitchMin && deltaY_angle >= 0)) {
+                console.log("case A");
 
-            // apply
-            pitchNode.setLocalRotationMatrix(Mat4.fromZ(newPitchZ));
+                // in range case, pitch the neck joint
+
+                // console.log({
+                //     currentNeckPitch: radiansToDegrees(currentNeckPitch),
+                //     deltaY_angle: radiansToDegrees(deltaY_angle),
+                //     newNeckJointPitch: radiansToDegrees(currentNeckPitch + deltaY_angle)
+                // });
+
+                // there is no reason to set the new angle via a euler angle, we can just do one matrix multiply of the rotation in front
+                // tbh my euler approach was wrong and I should just use spherical coordinates since I'm not rolling
+
+                // this.#neckJoint.setLocalEulerAngles({x: currentNeckPitch + deltaY_angle, z: 0});
+
+                // should we pre or post multiply the delta rotation matrix?
+                // I think we should do currentRotation * deltaRotXaxis because we're rotating about the local x axis
+                // then when we're yawing, that will actually be about the world y axis
+                // so I think this is what I was getting confused about before
+                // spherical coordinates are gotten from first rotating about local/world X axis (same thing), and then rotating about world Y axis
+                // so it is specifically R = Y_phi_yaw * X_theta_pitch (R = Y * X), and not the other way around
+                // you pitch first, then yaw about world Y
+                // what that means here is that to do additional pitching we need to do R = R * X, because it's a local X rotation
+                // and then to do additional yawing we would do R = Y * R, because it's a world Y rotation
+                // finally, if roll was included, I think roll would have to be done first, so in total it would be R = Y * X * Z
+
+                // this.#neckJoint.setLocalRotationMatrix(Mat4.rotate({angle: deltaY_angle, axis: "X"}).times(this.#neckJoint.getLocalRotationMatrix()));
+                this.#neckJoint.setLocalRotationMatrix(this.#neckJoint.getLocalRotationMatrix().times(Mat4.rotate({angle: deltaY_angle, axis: "X"})));
 
 
+            } else if ((currentNeckPitch >= preferredNeckPitchMax && deltaY_angle > 0) ||
+                       (currentNeckPitch <= preferredNeckPitchMin && deltaY_angle < 0)) {
+                console.log("case B");
+
+                // out of range, pitch the torso joint
+                // clamp to torso joint's absolute min and max
+
+                // const currentTorsoPitch = this.#torsoJoint.getLocalEulerAngles().x;
+                const currentTorsoPitch = cartesianToSpherical(this.#torsoJoint.getLocalRotationMatrix().getRotationZ()).theta - Math.PI / 2;
+                const newPitch = clamp(degreesToRadians(this.#torsoJoint.pitchMin), currentTorsoPitch + deltaY_angle, degreesToRadians(this.#torsoJoint.pitchMax));
+
+                const newDelta = newPitch - currentTorsoPitch;
+
+                // this.#torsoJoint.setLocalRotationMatrix(Mat4.rotate({angle: newDelta, axis: "X"}).times(this.#torsoJoint.getLocalRotationMatrix()));
+                this.#torsoJoint.setLocalRotationMatrix(this.#torsoJoint.getLocalRotationMatrix().times(Mat4.rotate({angle: newDelta, axis: "X"})));
+
+                // console.log({
+                //     currentTorsoPitch: radiansToDegrees(currentTorsoPitch),
+                //     deltaY_angle: radiansToDegrees(deltaY_angle),
+                //     newTorsoJointPitch: radiansToDegrees(newPitch)
+                // });
+
+                // this.#torsoJoint.setLocalEulerAngles({x: newPitch, z: 0});
+
+
+            }
 
 
             // now do yaw
@@ -353,11 +409,7 @@ export class SceneRoot extends SceneNode {
 
             // okay first check yaw of neck joint
             // take local rotation matrix Z, convert to spherical, take phi
-            const neckJointZ = this.#neckJoint.getLocalRotationMatrix().getRotationZ();
-            const {
-                theta: currentNeckJointTheta,
-                phi: currentNeckJointYaw
-            } = cartesianToSpherical(neckJointZ);
+
 
             // we're assuming for now that the initial value is 0, but it could be something else
 
@@ -373,6 +425,9 @@ export class SceneRoot extends SceneNode {
             // okay now compare currentNeckJointYaw with neckJoint.preferredYawMin and neckJoint.preferredYawMax
             // three cases, it's within range, and it's out of range on either side, let's handle them explicitly
 
+            // const currentNeckJointYaw = this.#neckJoint.getLocalEulerAngles().y;
+            const currentNeckJointYaw = cartesianToSpherical(this.#neckJoint.getLocalRotationMatrix().getRotationZ()).phi;
+
             const preferredNeckYawMax = degreesToRadians(this.#neckJoint.preferredYawMax);
             const preferredNeckYawMin = degreesToRadians(this.#neckJoint.preferredYawMin);
 
@@ -384,42 +439,36 @@ export class SceneRoot extends SceneNode {
 
                 // within range case, handle by yawing the neck
 
-                // clamp phi to the joint's yaw min and max
-                // we don't need to clamp yaw in this case, we already know it's within range
-                // it may be the case that once the whole body is connected to camera rotation, we won't need to check the absolute joint limits
-                // const newPhi = clamp(degreesToRadians(yawNode.yawMin), yawPhi - deltaX_angle, degreesToRadians(yawNode.yawMax));
-                const newPhi = currentNeckJointYaw - deltaX_angle;
+                // console.log({
+                //     currentNeckJointYaw: radiansToDegrees(currentNeckJointYaw),
+                //     deltaX_angle: radiansToDegrees(deltaX_angle),
+                //     newNeckJointYaw: radiansToDegrees(currentNeckJointYaw - deltaX_angle)
+                // });
+                //
+                // this.#neckJoint.setLocalEulerAngles({y: currentNeckJointYaw - deltaX_angle, z: 0});
 
-                const newYawZ = sphericalToCartesian({
-                    radius: 1,
-                    theta: currentNeckJointTheta,
-                    phi: newPhi
-                });
+                // pre multiply delta rotation matrix, this is a world Y rotation
+                this.#neckJoint.setLocalRotationMatrix(Mat4.rotate({angle: -deltaX_angle, axis: "Y"}).times(this.#neckJoint.getLocalRotationMatrix()));
 
-                this.#neckJoint.setLocalRotationMatrix(Mat4.fromZ(newYawZ));
             } else if ((currentNeckJointYaw >= preferredNeckYawMax && deltaX_angle < 0) ||
                        (currentNeckJointYaw <= preferredNeckYawMin && deltaX_angle > 0)) {
 
-
-                // okay this code works in the case when we're moving to the left, but it is not doing what we want when we start moving to the right again
-                // that situation should fall under case 1, but it's coming here because the check is insufficient
-                // we need to also look at the delta yaw to see which direction we're yawing
-
                 // out of range case, handle by yawing the torso instead
 
-                const torsoJointZ = this.#torsoJoint.getLocalRotationMatrix().getRotationZ();
-                const {
-                    theta: currentTorsoJointTheta,
-                    phi: currentTorsoJointYaw
-                } = cartesianToSpherical(torsoJointZ);
-
-
+                // const torsoJointZ = this.#torsoJoint.getLocalRotationMatrix().getRotationZ();
+                // const {
+                //     theta: currentTorsoJointTheta,
+                //     phi: currentTorsoJointYaw
+                // } = cartesianToSpherical(torsoJointZ);
 
                 // now as a subset of this case, we need to control what happens when the torso joint reaches its preferred yaw limits
                 // note that this chain of if statements can and should be made into a loop that starts at the eyes and traverses the joints in the tree down to the base
                 // for now we'll keep this explicitly written
 
                 // we have the current torso yaw, let's run the same check on it that we do above for the neck yaw
+
+                // const currentTorsoJointYaw = this.#torsoJoint.getLocalEulerAngles().y;
+                const currentTorsoJointYaw = cartesianToSpherical(this.#torsoJoint.getLocalRotationMatrix().getRotationZ()).phi;
 
                 const preferredTorsoYawMax = degreesToRadians(this.#torsoJoint.preferredYawMax);
                 const preferredTorsoYawMin = degreesToRadians(this.#torsoJoint.preferredYawMin);
@@ -430,36 +479,71 @@ export class SceneRoot extends SceneNode {
                     console.log("case 2");
                     // within range case, rotate the torso
 
-                    const newPhi = currentTorsoJointYaw - deltaX_angle;
+                    // console.log({
+                    //     currentTorsoJointYaw: radiansToDegrees(currentTorsoJointYaw),
+                    //     deltaX_angle: radiansToDegrees(deltaX_angle),
+                    //     newTorsoJointYaw: radiansToDegrees(currentTorsoJointYaw - deltaX_angle)
+                    // });
 
-                    const newTorsoZ = sphericalToCartesian({
-                        radius: 1,
-                        theta: currentTorsoJointTheta,
-                        phi: newPhi
-                    });
+                    // this.#torsoJoint.setLocalEulerAngles({y: currentTorsoJointYaw - deltaX_angle, z: 0});
 
-                    this.#torsoJoint.setLocalRotationMatrix(Mat4.fromZ(newTorsoZ));
+                    // pre multiply delta matrix
+                    this.#torsoJoint.setLocalRotationMatrix(Mat4.rotate({angle: -deltaX_angle, axis: "Y"}).times(this.#torsoJoint.getLocalRotationMatrix()));
+
+                    // const newPhi = currentTorsoJointYaw - deltaX_angle;
+                    //
+                    // const newTorsoZ = sphericalToCartesian({
+                    //     radius: 1,
+                    //     theta: currentTorsoJointTheta,
+                    //     phi: newPhi
+                    // });
+                    //
+                    // this.#torsoJoint.setLocalRotationMatrix(Mat4.fromZ(newTorsoZ));
 
                 } else if ((currentTorsoJointYaw >= preferredTorsoYawMax && deltaX_angle < 0) ||
                            (currentTorsoJointYaw <= preferredTorsoYawMin && deltaX_angle > 0)) {
                     console.log("case 3");
                     // out of range case, rotate the base of the body
 
-                    const bodyZ = this.#bodyNode.getLocalRotationMatrix().getRotationZ();
-                    const {
-                        theta: currentBodyTheta,
-                        phi: currentBodyYaw
-                    } = cartesianToSpherical(bodyZ);
+                    // const currentBodyYaw = this.#bodyNode.getLocalEulerAngles().y;
 
-                    const newPhi = currentBodyYaw - deltaX_angle;
+                    // const newBodyYaw = radiansToDegrees(currentBodyYaw - deltaX_angle);
 
-                    const newBodyZ = sphericalToCartesian({
-                        radius: 1,
-                        theta: currentBodyTheta,
-                        phi: newPhi
-                    });
+                    // console.log({
+                    //     currentBodyYaw: radiansToDegrees(currentBodyYaw),
+                    //     deltaX_angle: radiansToDegrees(deltaX_angle),
+                    //     newBodyYaw
+                    // });
 
-                    this.#bodyNode.setLocalRotationMatrix(Mat4.fromZ(newBodyZ));
+                    // if (newBodyYaw < -90) debugger;
+
+                    // issue: when currentBodyYaw is at -90 and newBodyYaw is at like -90.1, no rotation is getting applied
+                    // the problem is in getLocalEulerAngles, it is returning the wrong value
+                    // yeah this makes sense, it's because getLocalEuler is using Math.asin which only returns values in [-90, 90]
+                    // we need to use Math.atan2 there, at least for yaw, I'm not sure it matters for pitch and roll
+
+
+
+                    // this.#bodyNode.setLocalEulerAngles({y: currentBodyYaw - deltaX_angle, z: 0});
+
+                    // pre multiply delta world Y rotation
+                    this.#bodyNode.setLocalRotationMatrix(Mat4.rotate({angle: -deltaX_angle, axis: "Y"}).times(this.#bodyNode.getLocalRotationMatrix()));
+
+                    // const bodyZ = this.#bodyNode.getLocalRotationMatrix().getRotationZ();
+                    // const {
+                    //     theta: currentBodyTheta,
+                    //     phi: currentBodyYaw
+                    // } = cartesianToSpherical(bodyZ);
+                    //
+                    // const newPhi = currentBodyYaw - deltaX_angle;
+                    //
+                    // const newBodyZ = sphericalToCartesian({
+                    //     radius: 1,
+                    //     theta: currentBodyTheta,
+                    //     phi: newPhi
+                    // });
+                    //
+                    // this.#bodyNode.setLocalRotationMatrix(Mat4.fromZ(newBodyZ));
                 }
             }
         }

@@ -81,14 +81,15 @@ export async function buildScene(gl, props) {
     const leftShoulderJoint = findNodeByName("shoulder joint", leftArm);
     const leftElbowJoint = findNodeByName("elbow joint", leftArm);
 
+    // note: review the following Mat4.fromEulerDegrees calls with two parameters to make sure they are doing what we want
 
-    const rightShoulderRotation = Mat4.fromEulerDegrees({x: 15, y: 55});
+    const rightShoulderRotation = Mat4.fromEulerDegrees({x: 5, y: 55});
     rightShoulderJoint.setInitialRotationMatrix(rightShoulderRotation);
 
     const rightElbowRotation = Mat4.fromEulerDegrees({y: 60});
     rightElbowJoint.setInitialRotationMatrix(rightElbowRotation);
 
-    const leftShoulderRotation = Mat4.fromEulerDegrees({x: 15, y: -55});
+    const leftShoulderRotation = Mat4.fromEulerDegrees({x: 5, y: -55});
     leftShoulderJoint.setInitialRotationMatrix(leftShoulderRotation);
 
     const leftElbowRotation = Mat4.fromEulerDegrees({y: -60});

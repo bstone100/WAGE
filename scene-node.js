@@ -739,6 +739,22 @@ export class SceneNode {
         this.#currentRotationMatrix = mat4;
     }
 
+    getLocalEulerAngles() {
+        return this.#currentRotationMatrix.getRotationEuler();
+    }
+
+    setLocalEulerAngles({x, y, z, pitch, yaw, roll}) {
+        // allow x, y, z, pitch, yaw, roll to be passed
+        const current = this.#currentRotationMatrix.getRotationEuler();
+
+        const newX = x ?? pitch ?? current.x;
+        const newY = y ?? yaw ?? current.y;
+        const newZ = z ?? roll ?? current.z;
+
+        const newRot = Mat4.fromEulerRadians({x: newX, y: newY, z: newZ});
+        this.setLocalRotationMatrix(newRot);
+    }
+
     getLocalScale() {
         return this.#currentScaleMatrix.getScale();
     }

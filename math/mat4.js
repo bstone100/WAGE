@@ -1,5 +1,5 @@
 import {Vec4} from "./vec4.js";
-import {degreesToRadians, radiansToDegrees} from "./utils.js";
+import {cartesianToSpherical, clamp, degreesToRadians, radiansToDegrees} from "./utils.js";
 import {Vec3} from "./vec3.js";
 
 export class Mat4 {
@@ -163,34 +163,43 @@ export class Mat4 {
         return new Vec3({x: radiansToDegrees(x), y: radiansToDegrees(y), z: radiansToDegrees(z)});
     }
 
-    static fromEulerDegrees({x = 0, y = 0, z = 0}) {
-        return Mat4.fromEulerRadians({x: degreesToRadians(x), y: degreesToRadians(y), z: degreesToRadians(z)});
+    static fromEulerDegrees({x = 0, y = 0, z = 0, order = "ZYX"}) {
+        return Mat4.fromEulerRadians({x: degreesToRadians(x), y: degreesToRadians(y), z: degreesToRadians(z), order});
     }
 
-    static fromEulerRadians({x = 0, y = 0, z = 0}) {
-        // applied in order x, y, z: R = Z * Y * X
+    // order is very important here, we could make it a parameter
+    static fromEulerRadians(props) {
 
-        // wait there is an unnecessary times if we start with identity
-        // let rot = new Mat4;
+        // note: can generalize this function to operate in the order specified by "order"
+
+        const {order = "ZYX"} = props;
+
         let rot = null;
 
-        if (x !== 0) {
-            rot = Mat4.rotate({angle: x, axis: "X"});
+        // index into props using characters from order prop
+        const axis1 = order[2].toLowerCase();
+        const angle1 = props[axis1] || 0;
+        if (angle1 !== 0) {
+            rot = Mat4.rotate({angle: angle1, axis: axis1});
         }
-        if (y !== 0) {
-            const Ry = Mat4.rotate({angle: y, axis: "Y"});
+        const axis2 = order[1].toLowerCase();
+        const angle2 = props[axis2] || 0;
+        if (angle2 !== 0) {
+            const R = Mat4.rotate({angle: angle2, axis: axis2});
             if (!rot) {
-                rot = Ry;
+                rot = R;
             } else {
-                rot = Ry.times(rot);
+                rot = R.times(rot);
             }
         }
-        if (z !== 0) {
-            const Rz = Mat4.rotate({angle: z, axis: "Z"});
+        const axis3 = order[0].toLowerCase();
+        const angle3 = props[axis3] || 0;
+        if (angle3 !== 0) {
+            const R = Mat4.rotate({angle: angle3, axis: axis3});
             if (!rot) {
-                rot = Rz;
+                rot = R;
             } else {
-                rot = Rz.times(rot);
+                rot = R.times(rot);
             }
         }
 

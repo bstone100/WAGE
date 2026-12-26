@@ -371,6 +371,8 @@ export async function buildScene(gl, props) {
                 preferredYawMin: -15,
                 pitchMax: 90,
                 pitchMin: -90,
+                preferredPitchMax: 45,
+                preferredPitchMin: -5,
                 rollMax: 80,
                 rollMin: -80,
                 children: [
