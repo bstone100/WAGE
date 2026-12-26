@@ -492,6 +492,8 @@ Idea: we could hold right click to control right arm and left click to control l
 
 Okay next step let's enforce preferred joint limits on the torso joint, when these limits are hit we will rotate the base of the body, either the node containing both legs, or the root body node. I think the preferred limits for the torso joint yaw are similar to the neck, perhaps 30 degrees either way. I think the overall effect this will have is to say that the way a human body rotates is to twist from top to bottom, meaning if I'm facing forward and I want to turn 90 degrees to face my right, I will subconsciously rotate my eyeballs first, then my neck, then my torso, then my feet last, however there is a hidden detail which is that at each step, the previous joint actually is locking its world orientation in place once that joint is aligned with the target, and this also means that we are untwisting the body, so from a third party's perspective, when a body wants to look at a target, they twist their body so that the highest joint in the tree, the eyes, align with the target first, the reason being that the higher a joint is in the tree, the less energy it takes to rotate it, then once the eyes are aligned with the target, the body untwists itself from the bottom up by holding alignment of upper joints with the target. Anyways, I think we will be able to model this pretty well if we keep doing what we've started doing. For pitching the camera, it's a different story, you can basically bend your spine backwards or forwards, but there are hard limits, otherwise you would fall over.
 
+It might be better to start with boxing rather than table tennis because it will be simpler to model punching than swinging a paddle.
+
 
 
 

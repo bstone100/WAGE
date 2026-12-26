@@ -82,6 +82,8 @@ export async function buildScene(gl, props) {
     const leftElbowJoint = findNodeByName("elbow joint", leftArm);
 
     // note: review the following Mat4.fromEulerDegrees calls with two parameters to make sure they are doing what we want
+    // we want to first pitch about X, then yaw about world Y, specifically, not local Y, I was not understanding that detail before
+    // so this code is correct if the matrix multiplication order is Y * X, which it is
 
     const rightShoulderRotation = Mat4.fromEulerDegrees({x: 5, y: 55});
     rightShoulderJoint.setInitialRotationMatrix(rightShoulderRotation);
