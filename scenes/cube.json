@@ -25,9 +25,7 @@
         "duration": 2000,
         "unit": "ms",
         "iterations": "1",
-        "easing": {
-          "type": "ease-in-out-cubic"
-        },
+        "easing": "ease-in-out-cubic",
         "keyframes": [
           {
             "t": 0,

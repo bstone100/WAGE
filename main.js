@@ -125,7 +125,7 @@ homeButton.addEventListener("click", () => {
     camera.doSingleAnimation({
         duration,
         unit: "s",
-        easing: {type: "ease-in-cubic"},
+        easing: "ease-in-cubic",
         path: "spherical",
         keyframes: [
             {

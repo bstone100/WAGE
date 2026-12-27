@@ -1,5 +1,15 @@
 import {Mat4} from "./math/mat4.js";
-import {clamp, cubicBezier, easingFunction, lerp, lerpTransform, maxPoint, minPoint, slerp} from "./math/utils.js";
+import {
+    cartesianToSpherical,
+    clamp,
+    cubicBezier,
+    easingFunction,
+    lerp,
+    lerpTransform,
+    maxPoint,
+    minPoint,
+    slerp
+} from "./math/utils.js";
 import {Color} from "./math/color.js";
 import {Point3} from "./math/point3.js";
 import {AABB} from "./math/aabb.js";
@@ -330,6 +340,10 @@ export class SceneNode {
         };
     }
 
+    cancelSingleShotAnimation() {
+        this.#singleShotAnimation = null;
+    }
+
     // we need this to be called once per frame, before or during the draw() call
     // probably we should integrate all nodes before drawing any of them
     // likewise we should move forward in the animation for all nodes before drawing
@@ -484,7 +498,7 @@ export class SceneNode {
             duration = 3000,
             unit = "ms",
             iterations = 1,
-            easing = {type: "linear"},
+            easing = "linear",
             keyframes = [],
             direction = "forward",
             path = "linear",
@@ -630,11 +644,12 @@ export class SceneNode {
         let tKeyframe = (tIteration - kf1.t) / (kf2.t - kf1.t);
 
         // apply the easing function
-        if (easing.type === "cubic-bezier") {
-            tKeyframe = cubicBezier(...easing.values, tKeyframe);
-        } else {
-            tKeyframe = easingFunction(easing.type, tKeyframe);
-        }
+        // if (easing.type === "cubic-bezier") {
+        //     tKeyframe = cubicBezier(...easing.values, tKeyframe);
+        // } else {
+        //     tKeyframe = easingFunction(easing.type, tKeyframe);
+        // }
+        tKeyframe = easingFunction(easing, tKeyframe);
 
         // now we are ready to do interpolation between the two keyframes
         const currentTransform = lerpTransform(kf1Transform, kf2Transform, tKeyframe, path);
@@ -731,6 +746,54 @@ export class SceneNode {
 
     getLocalRotationMatrix() {
         return this.#currentRotationMatrix;
+    }
+
+    // this is an angle in local space, about this node's X axis
+    getPitch() {
+        const Z = this.#currentRotationMatrix.getRotationZ();
+        return Math.atan2(Math.sqrt(1 - Z.y * Z.y), Z.y) - Math.PI / 2;
+    }
+
+    // this is an angle in parent space, about the parent node's Y axis
+    getYaw() {
+        const Z = this.#currentRotationMatrix.getRotationZ();
+        return Math.atan2(Z.x, Z.z);
+    }
+
+    // this is an angle in local space, about this node's Z axis
+    getRoll() {
+        // strategy is to find the angle between the local Y axis and the local Y axis if there was no roll
+        // I'm calling the actual local Y axis "Y" and the local Y axis if there was no roll "up"
+
+        const Z = this.#currentRotationMatrix.getRotationZ();
+        const Y = this.#currentRotationMatrix.getRotationY();
+        const right = Vec3.up.cross(Z).normalize();
+        const up = Z.cross(right).normalize();
+
+        // use definition of the dot product to find the absolute value of the angle
+        let roll = Math.acos(clamp(-1, Y.dot(up), 1));
+
+        // use the cross product to determine the sign of the angle
+        roll *= Math.sign(Z.dot(up.cross(Y)));
+
+        return roll;
+    }
+
+    // this is an angle describing rotation about this node's local Z axis, but using world coordinates
+    // so this is still relative to local Z, not world Z, it's just that local Z is being described in the world coordinate space, rather than the parent node's coordinate space
+    getWorldRoll() {
+        const Z = this.getWorldTransform().getRotationZ();
+        const Y = this.getWorldTransform().getRotationY();
+        const right = Vec3.up.cross(Z).normalize();
+        const up = Z.cross(right).normalize();
+
+        // use definition of the dot product to find the absolute value of the angle
+        let roll = Math.acos(clamp(-1, Y.dot(up), 1));
+
+        // use the cross product to determine the sign of the angle
+        roll *= Math.sign(Z.dot(up.cross(Y)));
+
+        return roll;
     }
 
     // funnel all updates to this.#currentRotationMatrix through here so we can invalidate cache
