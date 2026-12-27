@@ -482,33 +482,30 @@ window.addEventListener("mousemove", event => {
                     // we will map pitch and yaw to pitch and yaw of the right shoulder joint
 
                     const rightShoulderJoint = activeScene.getRightShoulderJoint();
-
-                    // now simply map pitch and yaw to the shoulder joint instead of the camera
-
-                    const jointZ = rightShoulderJoint.getLocalRotationMatrix().getRotationZ();
-
-                    const {
-                        theta,
-                        phi
-                    } = cartesianToSpherical(jointZ);
+                    const shoulderSpherical = cartesianToSpherical(rightShoulderJoint.getLocalRotationMatrix().getRotationZ());
 
                     // I want to enforce joint limits for pitch and yaw here
                     // remember limits are recorded in degrees and default theta is 90
                     const yawMin = degreesToRadians(rightShoulderJoint.yawMin);
                     const yawMax = degreesToRadians(rightShoulderJoint.yawMax);
-                    const thetaMin = degreesToRadians(rightShoulderJoint.pitchMin + 90);
-                    const thetaMax = degreesToRadians(rightShoulderJoint.pitchMax + 90);
+                    const pitchMin = degreesToRadians(rightShoulderJoint.pitchMin);
+                    const pitchMax = degreesToRadians(rightShoulderJoint.pitchMax);
 
-                    const newYaw = clamp(yawMin, phi - deltaX_angle, yawMax);
-                    const newTheta = clamp(thetaMin, theta + deltaY_angle, thetaMax)
+                    const currentShoulderYaw = shoulderSpherical.phi;
+                    const currentShoulderPitch = shoulderSpherical.theta - Math.PI / 2;
 
-                    const newZ = sphericalToCartesian({
-                        radius: 1,
-                        theta: clampTheta(newTheta),
-                        phi: newYaw
-                    });
+                    // clamp to limits
 
-                    let newRot = Mat4.fromZ(newZ);
+                    const newYaw = clamp(yawMin, currentShoulderYaw - deltaX_angle, yawMax);
+                    const newPitch = clamp(pitchMin, currentShoulderPitch + deltaY_angle, pitchMax);
+
+                    // get deltas
+                    const deltaYaw = newYaw - currentShoulderYaw;
+                    const deltaPitch = newPitch - currentShoulderPitch;
+
+                    // apply yaw and pitch to rotation
+                    // pre multiply yaw, post multiply pitch, R = Y * R * X
+                    let newRot = Mat4.rotate({angle: deltaYaw, axis: "Y"}).times(rightShoulderJoint.getLocalRotationMatrix()).times(Mat4.rotate({angle: deltaPitch, axis: "X"}));
 
                     // map shoulder roll to shoulder yaw
                     // when the shoulder is at minimum yaw, put it at maximum roll
@@ -519,7 +516,13 @@ window.addEventListener("mousemove", event => {
                     const newRoll = lerp(rollMin, rollMax, 1 - toT(yawMin, yawMax, newYaw));
 
                     // we should roll first, R = pitchYaw * roll
-                    newRot = newRot.times(Mat4.fromEulerRadians({z: newRoll}));
+
+                    // I'm going to temporarily not apply the roll because I'm not certain how to apply it correctly
+                    // if I calculated a delta roll instead of a total roll, then I could pre multiply a roll matrix
+                    // the same mapping logic should work if I map the yaw delta to a roll delta instead of mapping a total yaw to a total roll
+                    // I'm going to leave shoulder roll disabled roll now while I decide what to do next
+
+                    // newRot = newRot.times(Mat4.fromEulerRadians({z: newRoll}));
 
                     // grab the world position of the wrist prior to rotating the shoulder
                     const rightWristJoint = activeScene.getRightWristJoint();

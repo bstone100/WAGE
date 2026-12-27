@@ -494,7 +494,9 @@ Okay next step let's enforce preferred joint limits on the torso joint, when the
 
 It might be better to start with boxing rather than table tennis because it will be simpler to model punching than swinging a paddle.
 
+I think the idea of rotating the camera to keep the wrist in the viewport was a good idea, but there is actually a better approach. The better approach is for us to incorporate the whole body into arm rotation. What I mean is that if you are in arm control mode and you try to yaw the shoulder past its limit, then you could start yawing the torso, then if you get past the torso limit then you yaw the whole body. The same goes for pitching and rolling the arm.
 
+Idea: we could carefully map some various mouse paths to different swinging motions (motion capture), and then at run time interpret which of these the user is trying to do.
 
 
 
