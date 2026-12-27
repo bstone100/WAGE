@@ -303,21 +303,13 @@ export class SceneRoot extends SceneNode {
     handleCameraRotation(deltaX_angle, deltaY_angle) {
         if (this.cameraMode === "first-person") {
             const camera = this.getActiveCamera();
-            const cameraZ = camera.getLocalRotationMatrix().getRotationZ();
 
-            const {
-                theta,
-                phi
-            } = cartesianToSpherical(cameraZ);
+            // deltaX_angle is a yaw delta, deltaY_angle is a pitch delta
+            // we want to pitch about local X, and we want to yaw about world Y
+            // so the new rotation is R = Y * R * X
+            // flip both deltas since camera looks down -Z
 
-            const newZ = sphericalToCartesian({
-                radius: 1,
-                theta: clampTheta(theta - deltaY_angle),
-                phi: phi - deltaX_angle
-            });
-
-            // now update the camera's rotation matrix
-            camera.setLocalRotationMatrix(Mat4.fromZ(newZ));
+            camera.setLocalRotationMatrix(Mat4.rotate({angle: -deltaX_angle, axis: "Y"}).times(camera.getLocalRotationMatrix()).times(Mat4.rotate({angle: -deltaY_angle, axis: "X"})));
 
         } else if (this.cameraMode === "first-person-embodied") {
 
