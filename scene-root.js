@@ -205,6 +205,10 @@ export class SceneRoot extends SceneNode {
             if (this.#previousTime !== null) {
                 this.#deltaTime = this.#currentTime - this.#previousTime;
                 this.#elapsedTime += this.#deltaTime;
+
+                // I would like for the exact time to be recorded once per scene per frame, here in the scene root, and for all nodes in the scene graph to step forward using the same delta
+                // I do think however, that single shot animations should track their own elapsed time value
+                // so each node with a single shot animation needs to receive the delta and increment its elapsed time
             }
         }
 
@@ -212,14 +216,14 @@ export class SceneRoot extends SceneNode {
 
         if (this.#isStarted && !this.#isPaused) {
             // recurse down the scene graph, updating animations and integrating physics
-            super.updateSubtreeTransform();
+            super.updateSubtreeTransform(this.#deltaTime, this.#elapsedTime);
             // handle awsd movement
             if (this.#currentCameraMode === "first-person" || this.#currentCameraMode === "first-person-embodied") {
                 this.updateCameraPos();
             }
         } else {
             // just update the camera
-            this.getActiveCamera().updateSubtreeTransform();
+            this.getActiveCamera().updateSubtreeTransform(this.#deltaTime, this.#elapsedTime);
         }
     }
 
@@ -230,6 +234,8 @@ export class SceneRoot extends SceneNode {
     // and I think we should move in the direction of this.#cameraYawNode, but ignore the direction of this.#cameraPitchNode
     // but we can still access camera dir using the camera node itself, that doesn't change
     // however we need to look at the camera node's world rotation matrix, not its local matrix
+
+    // note: maybe we want to move in the direction that the base node is facing, rather than the camera, or maybe not
     updateCameraPos() {
 
         const keys = this.#keyTracker;
@@ -322,6 +328,7 @@ export class SceneRoot extends SceneNode {
             // start with the timer
             // cancel previous timer
             if (this.#untwistTimerId) {
+                console.log("timer canceled");
                 clearTimeout(this.#untwistTimerId);
             }
 
@@ -331,8 +338,14 @@ export class SceneRoot extends SceneNode {
             this.#torsoJoint.cancelSingleShotAnimation();
             this.#bodyNode.cancelSingleShotAnimation();
 
+            console.log("setting 100ms timer");
+
+            // I think the resume bug is likely in SceneNode.animateForward, the timers here are firing just fine
+            // although note that we should handle the game being paused by actually pausing this timer, we don't want the timer to time out while the game is paused, see if there is a web api for that, otherwise we can do this ourselves
+
             // start new timer, use 1000ms for now, but this could be a property of SceneRoot
             this.#untwistTimerId = setTimeout(() => {
+                console.log("timer timed out");
                 // if this callback gets executed, that means that it has been 1000ms since handleCameraRotation was last called
                 // meaning that the user has stopped moving their mouse, and the in-game camera is still
                 // right now we are only working with the neck joint, torso joint, and body base node for yawing the camera, but we could work with more in the future
@@ -384,15 +397,50 @@ export class SceneRoot extends SceneNode {
                 // how to do that, could extract the current pitch from the matrix, then make a matrix from that
                 // it might be better to pre multiply current rotation matrix with reverse delta to send yaw to 0, let's do that, it might be smoother
 
+                // let's now incorporate the pitch changes too
+                // we want to redistribute the pitch from the torso to the neck, trying to get the torso to 0 pitch, if possible, while keeping the camera pointing in the same direction
+                // so find the total world pitch of the neck by adding the torso local pitch and the neck local pitch
+                // wait, not certain this will work since pitch is relative to local X, I think it will work though, despite that
+
+                const currentNeckPitch = this.#neckJoint.getPitch();
+                const currentTorsoPitch = this.#torsoJoint.getPitch();
+                const totalPitch = currentNeckPitch + currentTorsoPitch;
+                //try to give all the pitch to the neck, but clamp to the neck's preferred limits
+                const newNeckPitch = clamp(degreesToRadians(this.#neckJoint.preferredPitchMin), totalPitch, degreesToRadians(this.#neckJoint.preferredPitchMax));
+                const deltaPitch = newNeckPitch - currentNeckPitch; // how much pitch will be transferred from the torso to the neck
+
+                // okay this is not having the intended effect, actually it is having the intended effect but it is introducing problems
+                // two problems specifically
+                // the first is the same problem I had with yawing the body, which is that if the torso and neck are bent far forward such that the camera -z axis is pointing at the feet or legs, then things are going crazy
+                // not sure why though because I thought this would be solved by adding up the local pitches
+
+                // the second issue is this having the unwanted effect of making the arms go back to a flat position, which I didn't necessarily want
+                // the wrists could be held in place if we wanted, using the same strategy that we're using here, but I think a better approach would be to start investigating neutral poses/positions for the arms, perhaps that could be a property of the scene, a set of keyframes for the arms, or something like that
+                // but first let's fix the first issue
+                // I see the issue, forget to convert degrees to radians, that fixed it
+                // that actually fixed the second issue as well, it was just because the limits weren't being enforced
+
+                // let's take a look at the issue of the timers being weird after resuming the game
+                // okay fixed that
+
+                // note: this is getting called during arm control mode, that should probably be turned off, we still need to rework arm control mode to make it go down the chain like what happens for camera rotation
+
+                // console.log({
+                //     currentNeckPitch: radiansToDegrees(currentNeckPitch),
+                //     currentTorsoPitch: radiansToDegrees(currentTorsoPitch),
+                //     totalPitch: radiansToDegrees(totalPitch),
+                //     newNeckPitch: radiansToDegrees(newNeckPitch),
+                //     deltaPitch: radiansToDegrees(deltaPitch)
+                // });
 
                 this.#neckJoint.doSingleAnimation({
                     ...animationProps,
                     keyframes: [
                         {
                             t: 1,
-                            // rotation matrix with just current pitch, yaw implicitly 0
-                            // rotationMatrix: Mat4.rotate({angle: this.#neckJoint.getPitch(), axis: "X"})
-                            rotationMatrix: Mat4.rotate({angle: -this.#neckJoint.getYaw(), axis: "Y"}).times(this.#neckJoint.getLocalRotationMatrix())
+                            rotationMatrix: Mat4.rotate({angle: -this.#neckJoint.getYaw(), axis: "Y"})
+                                            .times(this.#neckJoint.getLocalRotationMatrix())
+                                            .times(Mat4.rotate({angle: deltaPitch, axis: "X"}))
                         }
                     ]
                 });
@@ -404,8 +452,9 @@ export class SceneRoot extends SceneNode {
                     keyframes: [
                         {
                             t: 1,
-                            // rotationMatrix: Mat4.rotate({angle: this.#torsoJoint.getPitch(), axis: "X"})
-                            rotationMatrix: Mat4.rotate({angle: -this.#torsoJoint.getYaw(), axis: "Y"}).times(this.#torsoJoint.getLocalRotationMatrix())
+                            rotationMatrix: Mat4.rotate({angle: -this.#torsoJoint.getYaw(), axis: "Y"})
+                                            .times(this.#torsoJoint.getLocalRotationMatrix())
+                                            .times(Mat4.rotate({angle: -deltaPitch, axis: "X"}))
                         }
                     ]
                 });
@@ -454,8 +503,11 @@ export class SceneRoot extends SceneNode {
                 // if we animate the torso back to 0, we want the camera to remain in place, so we will need to hold in place the world pitch of the neck
                 // we should respect the preferred pitch limits of the neck though
                 // if the pitch of the torso is 5, and the pitch of the neck is 5, then I think if we sent the torso to 0, we could keep the camera pointing in the same place by sending the neck to 10, as long as 10 is within the preferred limit of the neck
+                // so it seems to me like in effect there is a world pitch and yaw of any node that can be gotten by adding up the pitch or yaw of the ancestor nodes
+                // and then it also seems to me like you can keep the camera pointing in the same spot by redistributing the world pitch or yaw degrees among the different ancestor nodes of the camera, this would be cool if true, which I think it is
+                // even if redistributing all of the pitch to the neck would put it out of range, we could still distribute as many degrees as we can to the neck, in order to reduce the torso pitch as much as we can, and again the reason to do this in the first place is to reduce the amount of world roll the neck will have, also to reduce strain on the lower back
 
-                console.log(this.#neckJoint.getWorldRoll());
+                // console.log(this.#neckJoint.getWorldRoll());
 
                 // console.log({
                 //     currentNeckYaw: radiansToDegrees(this.#neckJoint.getYaw()),
@@ -473,6 +525,11 @@ export class SceneRoot extends SceneNode {
                         }
                     ]
                 });
+
+
+                // do pitch here
+                // attempt to redistribute torso pitch to the neck
+                // actually don't do it here, needs to be declared in the same keyframe as the yaw change for torso and neck
 
             }, 100);
 

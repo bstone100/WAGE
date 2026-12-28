@@ -301,12 +301,12 @@ export class SceneNode {
     }
 
     // I am thinking we should integrate every object forward before detecting collisions
-    updateSubtreeTransform() {
-        this.integrateForward();
-        this.animateForward();
+    updateSubtreeTransform(deltaTimeMs, elapsedTimeMs) {
+        this.integrateForward(deltaTimeMs);
+        this.animateForward(deltaTimeMs, elapsedTimeMs);
 
         for (const child of this.children) {
-            child.updateSubtreeTransform();
+            child.updateSubtreeTransform(deltaTimeMs, elapsedTimeMs);
         }
     }
 
@@ -334,6 +334,7 @@ export class SceneNode {
             ...animation,
             iterations: 1,
             startTime: performance.now(),
+            elapsedTime: 0,
             startTranslationMatrix: this.#currentTranslationMatrix,
             startRotationMatrix: this.#currentRotationMatrix,
             startScaleMatrix: this.#currentScaleMatrix
@@ -348,12 +349,10 @@ export class SceneNode {
     // probably we should integrate all nodes before drawing any of them
     // likewise we should move forward in the animation for all nodes before drawing
     // void function, update current transform or don't
-    integrateForward() {
+    integrateForward(deltaTimeMs) {
         // we need to calculate this object's acceleration given the forces acting on it and its mass
 
         if (!this.isResponsiveToPhysics) return;
-
-        const deltaTimeMs = this.getSceneRoot().getDeltaTime();
 
         // if the stopped bouncing flag is true, then we need to set acceleration to 0 since the upward force from the ground cancels out gravity
 
@@ -487,7 +486,7 @@ export class SceneNode {
     // let's slerp and apply the slerped transform to this.#current
     // no physics here
     // void function
-    animateForward() {
+    animateForward(deltaTimeMs, elapsedTimeMs) {
         const animation = this.#singleShotAnimation ?? this.animation;
 
         if (!animation) return;
@@ -512,31 +511,52 @@ export class SceneNode {
 
         const delayMs = unit === "ms" ? delay : delay * 1000;
 
-        let timeElapsedMs;
+        let timeElapsedSinceAnimationStart;
         if (this.getSceneRoot().getActiveCamera() === this) {
-            // special case, let it animate freely
+            // special case, let camera animate freely, ignore pauses
             if (animation === this.#singleShotAnimation) {
-                timeElapsedMs = this.getSceneRoot().getCurrentTime() - animation.startTime;
+                timeElapsedSinceAnimationStart = this.getSceneRoot().getCurrentTime() - animation.startTime;
             } else {
-                timeElapsedMs = this.getSceneRoot().getCurrentTime() - this.getSceneRoot().getActivationTime();
+                timeElapsedSinceAnimationStart = this.getSceneRoot().getCurrentTime() - this.getSceneRoot().getActivationTime();
             }
         } else {
+            // all the other nodeselapsedTimeMs
             // getElapsedTime() is the special "t" value that can be paused and scrubbed
             if (animation === this.#singleShotAnimation) {
-                timeElapsedMs = this.getSceneRoot().getElapsedTime() - (animation.startTime - this.getSceneRoot().getStartTime());
+                // this code is bugged
+                // we can't use this.getSceneRoot().getStartTime() in here because that doesn't account for paused time during the game
+                // getElapsedTime already accounts for paused time
+                // is there a way we can more correctly use getElapsedTime
+                // what we need to know is how much time has elapsed since this specific animation started
+                // could we just replace startTime with resumeTime?
+                // I think we need to track time elapsed since resuming, and also the resume time
+                // to do that we can record how much time was elapsed when pausing
+
+                // what we need here is: timeElapsedSinceResume - (animation.startTime - resumeTime)
+                // but wait what if the single shot animation started before the game was paused
+                // we could just do a check for that
+                // hmm, I am thinking what we really should probably be doing is have single shot animations track their own elapsed time
+                // that would make things a lot easier
+
+                // timeElapsedMs = this.getSceneRoot().getElapsedTime() - (animation.startTime - this.getSceneRoot().getStartTime());
+
+                // use the animation's elapsed time, the time since the single shot animation started
+                animation.elapsedTime += deltaTimeMs;
+                timeElapsedSinceAnimationStart = animation.elapsedTime;
             } else {
-                timeElapsedMs = this.getSceneRoot().getElapsedTime();
+                // use the scene's elapsed time, the time since the game started
+                timeElapsedSinceAnimationStart = elapsedTimeMs;
             }
         }
 
-        timeElapsedMs -= delayMs;
+        timeElapsedSinceAnimationStart -= delayMs;
 
         // we're in the delay period, return early
-        if (timeElapsedMs < 0) return;
+        if (timeElapsedSinceAnimationStart < 0) return;
 
         const durationMs = unit === "ms" ? duration : duration * 1000;
 
-        const iteration = Math.floor(timeElapsedMs / durationMs);
+        const iteration = Math.floor(timeElapsedSinceAnimationStart / durationMs);
 
         // animation has already finished
         if (iteration >= iterations && iterations !== "infinite") {
@@ -572,7 +592,7 @@ export class SceneNode {
         }
 
         // this is a value in [0, 1] that says how far we are through the current iteration
-        let tIteration = (timeElapsedMs % durationMs) / durationMs;
+        let tIteration = (timeElapsedSinceAnimationStart % durationMs) / durationMs;
 
         if (direction === "reverse") {
             tIteration = 1 - tIteration;
