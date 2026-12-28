@@ -320,87 +320,25 @@ export class SceneRoot extends SceneNode {
 
         } else if (this.cameraMode === "first-person-embodied") {
 
-            // we're going to implement an untwist animation system, to untwist the body after it gets twisted
-            // we'll start by implementing a timer that should fire after a period of camera inactivtiy
-            // that means we should start a timer here in this function, and cancel the previously running timer if there is one
-            // if the timer completes, then we will attach a single shot animation to all of the joints and nodes involved in the camera yawing
-
-            // start with the timer
             // cancel previous timer
             if (this.#untwistTimerId) {
-                console.log("timer canceled");
                 clearTimeout(this.#untwistTimerId);
             }
 
             // cancel running single shot animations
-            // console.log("canceled animations");
             this.#neckJoint.cancelSingleShotAnimation();
             this.#torsoJoint.cancelSingleShotAnimation();
             this.#bodyNode.cancelSingleShotAnimation();
 
-            console.log("setting 100ms timer");
-
-            // I think the resume bug is likely in SceneNode.animateForward, the timers here are firing just fine
-            // although note that we should handle the game being paused by actually pausing this timer, we don't want the timer to time out while the game is paused, see if there is a web api for that, otherwise we can do this ourselves
-
-            // start new timer, use 1000ms for now, but this could be a property of SceneRoot
+            // start new timer
             this.#untwistTimerId = setTimeout(() => {
-                console.log("timer timed out");
-                // if this callback gets executed, that means that it has been 1000ms since handleCameraRotation was last called
-                // meaning that the user has stopped moving their mouse, and the in-game camera is still
-                // right now we are only working with the neck joint, torso joint, and body base node for yawing the camera, but we could work with more in the future
-
-                // for the neck joint and torso joint, whatever their current local yaw is, their target local yaw should be 0
-                // for the base node, the target yaw should be calculated from the camera node's world rotation
-                // we will set up a single shot animation on all three nodes
-                // we need to make sure that those single shot animations can be canceled if the user starts to move the mouse again while they are playing
-                // canceling an animation is easy, just set the private property in SceneNode to null
-                // alright let's go ahead and set these animations up
-
-                // do we only want to do untwisting for yaw or also for pitch?
-                // for the human body it makes sense that it can be twisted and untwisted because we can spin around on our feet, meaning relative to the world Y axis, but we cannot spin around on our local x or z axis, that would be a cartwheel or somersault
-                // so if the neck and hips become pitched in a certain way, they will have to stay that way, there is no neutral way of looking up except for lying down
-                // that said, I think what we actually are trying to achieve is that if we pitch up or down, this can cause the arms to leave the frame, and while this is accurate, I think it might be annoying to the user for them to look upwards and then lose track of where their hands are
-                // anyways, let's start with just yaw, we won't touch the pitch of the neck or torso
-
-                // alright I think this code should work, let's try it out
-                // nope totally wrong lol, actually no just a few bugs
-
-                // first bug, when I pause and resume the game, there starts to be a long delay before the animation starts playing, not sure why
-                // second bug, the more downward I look, the more issues I see with the camera not staying still as it should during the animation
-                // in general I am always seeing the viewport move somewhat, so this is problematic, and I should figure out why
-                // it appears in some cases like the camera is actually rolling on local Z, so very not sure why that would be happening
-                // is it possible that we're accidentally introducing roll at any point?
-
-                // okay one issue is that
-
-                // const {
-                //     delay = 0,
-                //     duration = 3000,
-                //     unit = "ms",
-                //     iterations = 1,
-                //     easing = {type: "linear"},
-                //     keyframes = [],
-                //     direction = "forward",
-                //     path = "linear",
-                //     startTranslationMatrix = this.translationMatrix,
-                //     startRotationMatrix = this.rotationMatrix,
-                //     startScaleMatrix = this.scaleMatrix
-                // } = animation;
+                // note: maybe during camera rotation, if we are to the point where we are pitching the torso forward, maybe when the user starts to pull the mouse back down we should start by reversing the torso backwards before we start reversing the neck backwards, so it would be like in stack order where the last joint to be forward rotated would be the first to be reverse rotated
+                // but perhaps that would be only desirable for pitch and not yaw
 
                 const animationProps = {
                     duration: 500,
                     easing: "ease-in-out-cubic"
                 };
-
-                // animate to zero yaw, keep pitch the same
-                // how to do that, could extract the current pitch from the matrix, then make a matrix from that
-                // it might be better to pre multiply current rotation matrix with reverse delta to send yaw to 0, let's do that, it might be smoother
-
-                // let's now incorporate the pitch changes too
-                // we want to redistribute the pitch from the torso to the neck, trying to get the torso to 0 pitch, if possible, while keeping the camera pointing in the same direction
-                // so find the total world pitch of the neck by adding the torso local pitch and the neck local pitch
-                // wait, not certain this will work since pitch is relative to local X, I think it will work though, despite that
 
                 const currentNeckPitch = this.#neckJoint.getPitch();
                 const currentTorsoPitch = this.#torsoJoint.getPitch();
@@ -408,30 +346,6 @@ export class SceneRoot extends SceneNode {
                 //try to give all the pitch to the neck, but clamp to the neck's preferred limits
                 const newNeckPitch = clamp(degreesToRadians(this.#neckJoint.preferredPitchMin), totalPitch, degreesToRadians(this.#neckJoint.preferredPitchMax));
                 const deltaPitch = newNeckPitch - currentNeckPitch; // how much pitch will be transferred from the torso to the neck
-
-                // okay this is not having the intended effect, actually it is having the intended effect but it is introducing problems
-                // two problems specifically
-                // the first is the same problem I had with yawing the body, which is that if the torso and neck are bent far forward such that the camera -z axis is pointing at the feet or legs, then things are going crazy
-                // not sure why though because I thought this would be solved by adding up the local pitches
-
-                // the second issue is this having the unwanted effect of making the arms go back to a flat position, which I didn't necessarily want
-                // the wrists could be held in place if we wanted, using the same strategy that we're using here, but I think a better approach would be to start investigating neutral poses/positions for the arms, perhaps that could be a property of the scene, a set of keyframes for the arms, or something like that
-                // but first let's fix the first issue
-                // I see the issue, forget to convert degrees to radians, that fixed it
-                // that actually fixed the second issue as well, it was just because the limits weren't being enforced
-
-                // let's take a look at the issue of the timers being weird after resuming the game
-                // okay fixed that
-
-                // note: this is getting called during arm control mode, that should probably be turned off, we still need to rework arm control mode to make it go down the chain like what happens for camera rotation
-
-                // console.log({
-                //     currentNeckPitch: radiansToDegrees(currentNeckPitch),
-                //     currentTorsoPitch: radiansToDegrees(currentTorsoPitch),
-                //     totalPitch: radiansToDegrees(totalPitch),
-                //     newNeckPitch: radiansToDegrees(newNeckPitch),
-                //     deltaPitch: radiansToDegrees(deltaPitch)
-                // });
 
                 this.#neckJoint.doSingleAnimation({
                     ...animationProps,
@@ -460,61 +374,8 @@ export class SceneRoot extends SceneNode {
                 });
 
                 // now do the body's base node
-                // we need to calculate the target yaw using the camera's world rotation
-                // const targetBodyYaw = cartesianToSpherical(this.getActiveCamera().getWorldTransform().getRotationZ().flip()).phi;
-                // const targetBodyYaw = this.#bodyNode.getYaw() + this.#torsoJoint.getYaw() + this.#neckJoint.getYaw();
-                // const currentBodyYaw = this.#bodyNode.getYaw();
-                // const deltaYaw = targetBodyYaw - currentBodyYaw;
+
                 const deltaYaw = this.#torsoJoint.getYaw() + this.#neckJoint.getYaw();
-
-                // roll is being introduced somehow when we are looking very downward
-                // we need to consider the case where the torso and neck are bent forward causing the camera's -z axis to be pointing backward
-                // this is causing an issue where if we're looking at our feet, the base is animating like 180 degrees
-                // I'm not sure why that would introduce roll though
-                // but let's fix that and see if that fixes the roll
-                // so what is the solution to this
-                // the neck and torso animations are fine, they both still need to animate to 0 yaw
-                // it's just the base target yaw that is being calculated wrong
-                // is there something we can use other than the camera -z to get the camera's world yaw?
-                // we could detect the case where the neck world Z is completely misaligned with the torso world Z
-                // misaligned in the sense that the angle between them is greater than the neck joint's yaw limit
-                // if misaligned then flip the camera z
-                // another idea is we could calculate the target yaw by adding up the local yaw of the base, torso, and neck, that shouldn't have this problem, I think
-                // let's try that
-                // that worked, it fixed the 180 degree issue, but I'm still noticing that roll gets introduced when you look down
-                // this didn't fix the issue of the animation delay after resuming the game, maybe that is caused by the animation step logic looking at time values that were set before the pause, I don't know
-
-                // let's look into the roll issue
-                // which node is getting rolled
-                // also by the way perhaps this is fault of lerpTransform taking a spherical path for the rotation, which it has to I thought
-                // let's log the roll of the neck
-                // I'm not seeing any roll on the neck
-                // now that I think about it, it actually does make sense that we would observe the camera rolling
-                // if your torso is bent forward and you're looking down, then you rotate your neck to the right, then from the world's perspective, the head actually does have roll, about the world Z axis
-                // then if you rotate your neck, torso, and body to align them all with what you were looking at, then at the end of the animation, you will be looking at the exact same thing, but from the world's perspective, your head will no longer have any roll about the world Z axis
-                // so what we're observing is actually accurate behavior
-                // let's print the world roll though
-                // my only annoyance is that I am seeing unrolling happening on every untwist animation, after the beginning
-                // this is because after the beginning of the game, the torso is going to be pitched to some non zero degree
-                // once it's pitched to a non zero degree, we're always going to have a world roll of the neck joint when yawing it
-                // I see two possible solutions
-                // one is that we actually hold the neck's roll in place, but that seems like a bad idea because I don't want the neck to roll
-                // two is that we can animate the torso back to zero degrees of pitch, if its within some threshold
-                // if we animate the torso back to 0, we want the camera to remain in place, so we will need to hold in place the world pitch of the neck
-                // we should respect the preferred pitch limits of the neck though
-                // if the pitch of the torso is 5, and the pitch of the neck is 5, then I think if we sent the torso to 0, we could keep the camera pointing in the same place by sending the neck to 10, as long as 10 is within the preferred limit of the neck
-                // so it seems to me like in effect there is a world pitch and yaw of any node that can be gotten by adding up the pitch or yaw of the ancestor nodes
-                // and then it also seems to me like you can keep the camera pointing in the same spot by redistributing the world pitch or yaw degrees among the different ancestor nodes of the camera, this would be cool if true, which I think it is
-                // even if redistributing all of the pitch to the neck would put it out of range, we could still distribute as many degrees as we can to the neck, in order to reduce the torso pitch as much as we can, and again the reason to do this in the first place is to reduce the amount of world roll the neck will have, also to reduce strain on the lower back
-
-                // console.log(this.#neckJoint.getWorldRoll());
-
-                // console.log({
-                //     currentNeckYaw: radiansToDegrees(this.#neckJoint.getYaw()),
-                //     currentTorsoYaw: radiansToDegrees(this.#torsoJoint.getYaw()),
-                //     currentBodyYaw: radiansToDegrees(currentBodyYaw),
-                //     targetBodyYaw: radiansToDegrees(targetBodyYaw)
-                // });
 
                 this.#bodyNode.doSingleAnimation({
                     ...animationProps,
@@ -525,13 +386,7 @@ export class SceneRoot extends SceneNode {
                         }
                     ]
                 });
-
-
-                // do pitch here
-                // attempt to redistribute torso pitch to the neck
-                // actually don't do it here, needs to be declared in the same keyframe as the yaw change for torso and neck
-
-            }, 100);
+            }, 50);
 
 
             // begin with the pitch logic, starting at the top of the body with the neck
