@@ -510,7 +510,54 @@ I understand how rigging works and have already set up a system for declaring jo
 
 I am going to start working on instanced rendering, that should significantly improve performance for scenes with primitives.
 
+### Instancing notes
 
+The people scene is average around 75 fps when the legs are marching but no other joints are moving. It was around 20-40 fps when the shoulders were moving. I want to find out if instancing the primitive shapes can bring this scene up to 144 fps. Instancing means that we render all of the spheres with a single call to drawElementsInstanced instead of calling drawElements once per object. To do this, you need to pack all of the spheres' matrices into a single gpu buffer, and then call vertexAttribDivisor. I'm not sure how to describe vertexAttribDivisor other than to say that it tells webgl that for a particular attribute, webgl should pull one entry per instance rather than one per vertex like other attributes.
+
+Our current Sphere class uses resolution * resolution number of 3D vertices, that's 625 by default. What we do in SceneObject is make a gpu buffer for that data, and then we link that buffer to the a_position attribute declared in the vertex shader using vertexAttribPointer, with the size argument set to 3, for a 3d point. That is basically telling webgl that a_position is a vec3 and that 3 floats should be pulled from the position buffer every time the vertex shader is called.
+
+With an instanced sphere class, the same vertices will be shared by all sphere instances. That means there will be one buffer containing those 625 vertices, and the vertexAttribPointer call will I think remain the same. What I think will happen though is that the vertex shader will now be called 625 times per instance, and we declare the number of instances as an argument to drawElementsInstanced.
+
+For the world transform matrix of each sphere, in our current Sphere class, we pass it to the vertex shader as a uniform, because its value is the same for all 625 vertices of a Sphere instance. That is one uniformMatrix4fv call, prior to the drawElements call.
+
+With an instanced sphere class, the strategy is to instead make a gpu buffer that will contain the matrices of all sphere instances, so a bunch of different spheres' transform matrices will be packed together into one gpu buffer. The buffer will be set to DYNAMIC_DRAW because we will update the contents of the buffer every frame, assuming that the matrix of some sphere has changed. The buffer would need to presumably be big enough for all of the instances you need, so I'm not sure what the optimal strategy is when you might be dynamically producing spheres in a game, like a gun that shoots spheres, or sphere fireworks. Then what we want to happen is that for all 625 vertices of the first sphere instance, only the first matrix is pulled from the matrix buffer, and then for all 625 vertices of the second sphere instance, the second matrix is pulled from the matrix buffer, etc. Previously the vertex shader declared a uniform mat4, and now we will switch it to an attribute mat4. Linking a buffer of mat4s to a mat4 attribute is a bit confusing, basically a mat4 uses 4 attribute slots, so you have to call enableVertexAttribArray 4 times, and you have to call vertexAttribPointer 4 times. I think this is all because a mat4 in glsl is really 4 vec4s, but maybe not idk.
+
+The following code is from the webgl2fundamentals.org article. I don't frankly understand why the vertexAttribPointer call is the way it is, I get why size is 4, that's because you are packing 4 vec4s which each take 4 values from the buffer, but I don't understand why the stride and offset values are set the way they are. The offset is based on i, so that means the offset is relative to the gpu buffer declared with createBuffer, and so I guess what vertexAttribPointer is doing is basically linking a vec4 from the mat4 to a particular subsection of the float32array gpu buffer, starting from offset, so it's saying grab 4 floats out of the buffer, starting at offset. But then what does the stride mean. I guess it's saying that every time webgl pulls 4 floats from the buffer, the next time it pulls 4 floats, it should shift its window over by the stride. Okay this makes sense now, I should make a diagram of this on paper. Alright I pretty much get it now. I think I should start by making a new class separate from the existing Sphere class, and I will implement it separately. We will need to make changes to SceneObject and SceneRoot, possibly SceneNode as well. For SceneRoot, we need the scene to keep track of all sphere instances in an array at all times, this way every frame, we can render them all in one go, I think. We could still have the recursive updateSubtreeTransform call go and update all the sphere instances, update their transform, but then we should not allow the recursive draw() call to be called on these sphere instances, in fact I'm not even sure we should have these instances extend SceneObject, since SceneObject assumes the object has its own vertices, yeah probably we should not extend SceneObject. I'm gonna just start some coding now.
+
+
+
+
+
+const bytesPerMatrix = 4 * 16;
+for (let i = 0; i < 4; ++i) {
+const loc = matrixLoc + i;
+gl.enableVertexAttribArray(loc);
+// note the stride and offset
+const offset = i * 16;  // 4 floats per row, 4 bytes per float
+gl.vertexAttribPointer(
+loc,              // location
+4,                // size (num values to pull from buffer per iteration)
+gl.FLOAT,         // type of data in buffer
+false,            // normalize
+bytesPerMatrix,   // stride, num bytes to advance to get to next set of values
+offset,           // offset in buffer
+);
+// this line says this attribute only changes for each 1 instance
+gl.vertexAttribDivisor(loc, 1);
+}
+
+
+
+referencing this tutorial: https://webgl2fundamentals.org/webgl/lessons/webgl-instanced-drawing.html
+
+
+
+
+        const vertexBuffer = this.gl.createBuffer();
+        this.gl.bindBuffer(this.gl.ARRAY_BUFFER, vertexBuffer);
+        this.gl.bufferData(this.gl.ARRAY_BUFFER, new Float32Array(this.vertices), this.gl.STATIC_DRAW);
+        this.gl.enableVertexAttribArray(shader.attributes.a_position); // it's required that you enable the attribute within the VAO sandwich
+        this.gl.vertexAttribPointer(shader.attributes.a_position, 3, this.gl.FLOAT, false, 0, 0);
 
 
 
