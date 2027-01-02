@@ -284,6 +284,10 @@ export function random(min, max) {
     return lerp(min, max, Math.random());
 }
 
+export function randomVec3(min, max) {
+    return new Vec3({x: random(min, max), y: random(min, max), z: random(min, max)});
+}
+
 export function minPoint(a, b) {
     return new Point3({
         x: Math.min(a.x, b.x),

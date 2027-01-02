@@ -549,11 +549,113 @@ export class SceneRoot extends SceneNode {
         this.gl.uniformMatrix4fv(lineShader.uniforms.u_viewMatrix, false, view);
         this.gl.uniformMatrix4fv(lineShader.uniforms.u_projectionMatrix, false, perspective);
 
-        this.gl.useProgram(null);
-
-
         // draw children
-        super.draw();
+        // super.draw();
+
+        // previously we were recursively calling draw() on the whole scene graph
+        // I want to eliminate that
+        // instead I want to go through various sets of primitive types, and draw them in batches
+        // at the start of a batch, the attributes of the type are loaded into webgl, so that they don't need to be loaded repeatedly for every object
+
+        // these are the different primitive shapes:
+        // "Box": Box,
+        //     "Circle": Circle,
+        //     "Cone": Cone,
+        //     "Cylinder": Cylinder,
+        //     "Grid2": Grid2,
+        //     "Line": Line,
+        //     "Rectangle": Rectangle,
+        //     "Sphere": Sphere,
+        //     "Torus": Torus,
+
+        // each shape should have its own array, a private array owned by SceneRoot
+
+        // let's start with spheres and then we can generalize after
+        // also something important is that the Line class is rendered differently from the others, and additionally if any of the other primitives are rendered using a wireframe mode, they would use the line shader rather than the phong shader, so it would I think be a good idea to separate those as well from the shapes that are being rendered with the phong shader
+        // so the rendering order could be broken down like this: [phong program [spheres][boxes][etc.]][line program [lines][spheres][etc]]
+        // this is to reduce the number of gl.useProgram calls and to reduce the number of gl.bindVertexArray calls for the VAO
+        // I don't know which of those ops is slower, that would impact if we break the order down first by program or by shape
+        // for now it doesn't matter, I'll go by shape first, swapping the program if needed, can just save a reference to the previously used program and check if we need to change it, likewise for the VAO reference
+        // the important work is in actually having the nodes already inside of arrays sorted by type prior to draw time
+        // that is what I'm going to do first
+
+        // let's assume that the sphere array already exists here and is already correctly populated here at draw time
+
+        // do spheres
+        // we will first load the VAO of the Sphere class:
+        // the VAO has the sphere vertices, normals, and indices, and it could also have tex coordinates and vertex colors in the future
+
+        // grab the VAO from the Sphere class and bind it
+        // I think there needs to be a VAO for each shader program that could be used on the target class, hmm
+        // that sort of nullifies what I was thinking previously where I thought the attributes would be the same for all instances of a type
+        // well the gpu buffers themselves are the same and can be shared, it's specifically the enableVertexAttribArray and vertexAttribPointer calls that need to be done on the attributes from both shaders which could be different
+        // either way, as long as we pre sort the array of spheres to be in a logical order, then we can just check the previous VAO reference to see if it changed, and the getVAO function can have a parameter specifiying the target program
+
+
+        // this.gl.bindVertexArray(Sphere.getVAO());
+
+        // then go through every Sphere in the private array and draw it
+
+        let prevVAO = null;
+        let prevProgram = null;
+        let prevTexture = null;
+
+        this.gl.uniform1i(phongShader.uniforms.u_useTexture, 0);
+
+        // okay so the API I need from Sphere is static Sphere.getVAO() and Sphere.getIndicesLength()
+        // I don't need to access the vertices at this point, the VAO has that information
+
+        for (const sphere of this.#spheres) {
+            // program is unique to each sphere instance, but this.#spheres should pre sorted to group spheres with the same program
+            const currentProgram = this.gl.shaderPrograms.get(sphere.material);
+            if (currentProgram !== prevProgram) {
+                this.gl.useProgram(currentProgram);
+                prevProgram = currentProgram;
+            }
+
+            // now get the VAO from the Sphere class, given the current program
+            const currentVAO = Sphere.getVAO(this.gl, currentProgram);
+            if (currentVAO !== prevVAO) {
+                this.gl.bindVertexArray(currentVAO);
+                prevVAO = currentVAO;
+            }
+
+            // texture is unique to each sphere instance, but the spheres should be pre sorted to group spheres by texture
+            if (sphere.material === "phong") {
+                const currentTexture = this.gl.textures.get(sphere.texture);
+                if (currentTexture !== prevTexture) {
+                    this.gl.bindTexture(this.gl.TEXTURE_2D, currentTexture || null);
+                    this.gl.uniform1i(currentProgram.uniforms.u_useTexture, currentTexture ? 1 : 0);
+                }
+            }
+
+            // unique to each sphere instance
+            this.gl.uniform4fv(currentProgram.uniforms.u_objectColor, sphere.color.toArray());
+
+            // unique to each sphere instance
+            this.gl.uniformMatrix4fv(currentProgram.uniforms.u_objectWorldTransform, false, sphere.getWorldTransform().toArray());
+
+            // indices count should come from static class property, not unique to each sphere instance
+            if (sphere.material === "phong") {
+                this.gl.drawElements(this.gl.TRIANGLES, Sphere.getIndicesLength(), this.gl.UNSIGNED_SHORT, 0);
+            } else if (sphere.material  === "line") {
+
+                // we should rework this so that we can do a wireframe render for any shape
+                // maybe don't use gl.LINES mode and use a different mode, maybe also we don't need drawElements and instead should use drawArrays?
+                // the purpose of indices is for producing triangles given vertices
+                // I think that if we use drawArrays we wouldn't be able to correctly draw wireframe triangles because for a sphere for example, we build the surface from quads, each with two triangles, and if we just draw a line from one vertex to the next, this would just produce latitude rings but would I think miss the longitude rings as well as the lines splitting the quads into triangles
+                // so I think that means we need to use drawElements, and we need to use indices
+                // but I think we might be able to use the same set of indices rather than making an additional set of indices
+                // I think if we use gl.LINE_STRIP or gl.LINE_LOOP we could use the same set of indices
+
+                // also note I could change the order the indices are declared to ensure all the lines of a quad are drawn, if the current indices doens't work, which I think it will
+
+                // this.gl.drawElements(this.gl.LINES, sphere.indicesCount, this.gl.UNSIGNED_SHORT, 0);
+                this.gl.drawElements(this.gl.LINE_LOOP, Sphere.getIndicesLength(), this.gl.UNSIGNED_SHORT, 0);
+            }
+        }
+
+
     }
 
     // the most important purpose of this function is to be called above in SceneRoot.draw for construction of the view matrix and perspective projection matrix

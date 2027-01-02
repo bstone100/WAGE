@@ -5,7 +5,126 @@ import {Vec3} from "../math/vec3.js";
 import {Ray} from "../math/ray.js";
 import {Mat4} from "../math/mat4.js";
 
+// we need to do some work to make a VAO for the sphere class that can be accessed statically
+// that means we need a reference to the gl context
+// that cannot be done statically unless we hold off on building the sphere buffer until it is accessed, which actually would make some sense because we wouldn't necessarily want to make vertex buffers on the gpu for shapes that aren't used in the current scene or game
+// so I will take that approach
+
+// the two functions I need are Sphere.getVAO() and Sphere.getIndicesLength()
+
 export class Sphere extends SceneObject {
+
+    // going to make some static things here
+
+    static VAOmap = new Map;
+    // static vertexBuffer_GPU = null;
+    // static vertexBuffer_CPU = null;
+
+    static mesh = null;
+
+    static resolution = 25; // how many longitude and latitude rings there will be, total vertices is this value squared
+
+    static buildMesh(gl) {
+        // fill up an Array or Float32Array for vertices and indices, normals not needed, they are the same as vertices
+
+        const vertices = [];
+        const indices = [];
+
+        // i loop is around the xz plane
+        // j loop is around the xy plane
+        const deltaAngle = 2 * Math.PI / Sphere.resolution;
+        for (let i = 0; i < Sphere.resolution; i++) {
+            const phi = i * deltaAngle;
+            for (let j = 0; j < Sphere.resolution; j++) {
+                const theta = j * deltaAngle;
+
+                const pos = sphericalToCartesian({
+                    radius: 1,
+                    theta,
+                    phi
+                });
+
+                vertices.push(pos.x, pos.y, pos.z);
+
+                const bottomLeft = this.rotationsToIndex(i, j);
+                const topLeft = this.rotationsToIndex(i, j + 1);
+                const bottomRight = this.rotationsToIndex(i + 1, j);
+                const topRight = this.rotationsToIndex(i + 1, j + 1);
+
+                // now form two triangles from this face
+                indices.push(topLeft, bottomLeft, bottomRight); // bottom left triangle
+                indices.push(topLeft, bottomRight, topRight); // top right triangle
+            }
+        }
+
+        Sphere.mesh = {
+            CPU: {
+                vertexBuffer: new Float32Array(vertices),
+                indexBuffer: new Uint16Array(indices)
+            },
+            GPU: {
+                vertexBuffer: gl.createBuffer(),
+                indexBuffer: gl.createBuffer()
+            }
+        };
+
+        // copy data from the CPU buffers to GPU buffers
+
+        gl.bindBuffer(gl.ARRAY_BUFFER, Sphere.mesh.GPU.vertexBuffer);
+        gl.bufferData(gl.ARRAY_BUFFER, Sphere.mesh.CPU.vertexBuffer, gl.STATIC_DRAW);
+
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, Sphere.mesh.GPU.indexBuffer);
+        gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, Sphere.mesh.CPU.indexBuffer, gl.STATIC_DRAW);
+    }
+
+    // need to pass gl reference in case the vao hasn't been created yet
+    static getVAO(gl, shaderProgram) {
+        // we need to first check if the requested VAO has already been made
+        // given there could be multiple VAOs, one per program, we could have a Map giving us access to them
+
+        let VAO = Sphere.VAOmap.get(shaderProgram);
+        if (VAO) {
+            return VAO;
+        }
+
+        // create the CPU and GPU buffers only once
+        if (!Sphere.mesh) {
+            Sphere.buildMesh(gl);
+        }
+
+        // make a new VAO
+        VAO = gl.createVertexArray();
+        Sphere.VAOmap.set(shaderProgram, VAO);
+        gl.bindVertexArray(VAO);
+
+        // link vertices, normals, indices, whatever else
+
+        // vertices
+        gl.bindBuffer(gl.ARRAY_BUFFER, Sphere.mesh.GPU.vertexBuffer);
+        gl.enableVertexAttribArray(shaderProgram.attributes.a_position);
+        gl.vertexAttribPointer(shaderProgram.attributes.a_position, 3, gl.FLOAT, false, 0, 0);
+
+        // normals
+        // phong shader has this attribute, line shader doesn't
+        // for a sphere these values are the exact same as the vertices, so we're leaving the vertex buffer bound
+        if (shaderProgram.attributes.a_normal) {
+            gl.enableVertexAttribArray(shaderProgram.attributes.a_normal);
+            gl.vertexAttribPointer(shaderProgram.attributes.a_normal, 3, gl.FLOAT, false, 0, 0);
+        }
+
+        // indices
+        // all we need to is bind the correct buffer within the VAO sandwich
+        gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, Sphere.mesh.GPU.indexBuffer);
+
+        gl.bindVertexArray(null);
+
+        return VAO;
+    }
+
+    // do we need a separate VAO for each shader program that could be run on this object type?
+    // I think maybe because we need to reach into the shader program and grab the correct attribute locations before they can be linked to parts of the vertex array
+    // we could have the shader programs be accessible on the gl reference if they aren't already, actually they already are, so we could
+
     constructor(props = {}, gl) {
         super(props, gl);
 
